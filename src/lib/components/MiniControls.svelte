@@ -1,6 +1,6 @@
 <script lang="ts">
   import { fade } from 'svelte/transition';
-  import { timerToggle, timerRestartRound, timerSkip } from '$lib/ipc';
+  import { timerToggle, timerGoBack, timerSkip } from '$lib/ipc';
   import { timerState } from '$lib/stores/timer';
 
   let state = $derived($timerState);
@@ -8,7 +8,7 @@
 
 <div class="mini-controls">
   <!-- Restart current round -->
-  <button class="btn-side" onclick={timerRestartRound} aria-label="Restart round">
+  <button class="btn-side" onclick={timerGoBack} aria-label="Restart round">
     <svg width="10" height="10" viewBox="0 0 16 16">
       <polygon points="15,1 6,8 15,15" fill="currentColor" />
       <rect x="1" y="1" width="3" height="14" rx="1" fill="currentColor" />

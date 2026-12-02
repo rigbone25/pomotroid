@@ -152,6 +152,31 @@ impl TimerController {
         self.engine.send(TimerCommand::Reset);
     }
 
+    /// Back button: if the current round has progress (running or paused),
+    /// restart it exactly like `restart_round()`. If it is idle at zero,
+    /// step back to the previous round in the sequence instead.
+    /// Returns `true` when the sequence moved back a round.
+    pub fn go_back(&self) -> bool {
+        let has_progress = {
+            let s = self.shared.lock().unwrap();
+            s.is_running || s.elapsed_secs > 0
+        };
+        if has_progress {
+            self.restart_round();
+            return false;
+        }
+        let moved = self.sequence.lock().unwrap().retreat();
+        if moved {
+            log::info!("[timer] back to previous round");
+        } else {
+            log::info!("[timer] back: no previous round");
+        }
+        // The Reset handler emits timer:reset with the (now previous) round's
+        // snapshot and primes the engine with that round's duration.
+        self.engine.send(TimerCommand::Reset);
+        moved
+    }
+
     pub fn skip(&self) {
         log::info!("[timer] skip");
         self.engine.send(TimerCommand::Skip);

@@ -49,7 +49,23 @@ pub struct SequenceState {
     /// Unlike `work_round_number` this never resets at cycle boundaries,
     /// so it can be used as a session counter when long breaks are disabled.
     pub session_work_count: u32,
+    /// Positions visited before each `advance()`, most recent last.
+    /// Used by `retreat()` to step back to the previous round.
+    #[serde(skip)]
+    history: Vec<SequencePosition>,
 }
+
+/// A saved position in the round sequence (everything except settings-derived totals).
+#[derive(Debug, Clone, Copy)]
+struct SequencePosition {
+    current_round: RoundType,
+    previous_round: Option<RoundType>,
+    work_round_number: u32,
+    session_work_count: u32,
+}
+
+/// Maximum number of past rounds kept for `retreat()`.
+const HISTORY_LIMIT: usize = 200;
 
 impl SequenceState {
     pub fn new(work_rounds_total: u32) -> Self {
@@ -59,6 +75,7 @@ impl SequenceState {
             work_round_number: 1,
             work_rounds_total,
             session_work_count: 1,
+            history: Vec::new(),
         }
     }
 
@@ -75,6 +92,15 @@ impl SequenceState {
     ///
     /// Call this when the engine fires `TimerEvent::Complete`.
     pub fn advance(&mut self, settings: &Settings) -> (RoundType, u32) {
+        if self.history.len() >= HISTORY_LIMIT {
+            self.history.remove(0);
+        }
+        self.history.push(SequencePosition {
+            current_round: self.current_round,
+            previous_round: self.previous_round,
+            work_round_number: self.work_round_number,
+            session_work_count: self.session_work_count,
+        });
         self.previous_round = Some(self.current_round);
         self.current_round = match self.current_round {
             RoundType::Work => {
@@ -125,6 +151,22 @@ impl SequenceState {
         self.previous_round = None;
         self.work_round_number = 1;
         self.session_work_count = 1;
+        self.history.clear();
+    }
+
+    /// Step back to the round that was active before the last `advance()`.
+    /// Returns `false` (and changes nothing) when there is no earlier round.
+    pub fn retreat(&mut self) -> bool {
+        match self.history.pop() {
+            Some(p) => {
+                self.current_round = p.current_round;
+                self.previous_round = p.previous_round;
+                self.work_round_number = p.work_round_number;
+                self.session_work_count = p.session_work_count;
+                true
+            }
+            None => false,
+        }
     }
 }
 
@@ -445,5 +487,59 @@ mod tests {
         let (rt, _) = seq.advance(&s);
         assert_eq!(rt, RoundType::Work);
         assert_eq!(seq.work_round_number, 1, "counter resets to 1");
+    }
+
+    // -----------------------------------------------------------------------
+    // Retreat (go back) tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn retreat_walks_back_through_rounds() {
+        let s = settings(1500, 300, 900);
+        let mut seq = SequenceState::new(4);
+
+        seq.advance(&s); // → ShortBreak (after Work 1)
+        seq.advance(&s); // → Work 2
+        seq.advance(&s); // → ShortBreak (after Work 2)
+        seq.advance(&s); // → Work 3
+        assert_eq!((seq.current_round, seq.work_round_number), (RoundType::Work, 3));
+
+        assert!(seq.retreat());
+        assert_eq!((seq.current_round, seq.work_round_number), (RoundType::ShortBreak, 2));
+        assert_eq!(seq.session_work_count, 2);
+
+        assert!(seq.retreat());
+        assert_eq!((seq.current_round, seq.work_round_number), (RoundType::Work, 2));
+
+        // Forward again behaves normally.
+        let (rt, _) = seq.advance(&s);
+        assert_eq!((rt, seq.work_round_number), (RoundType::ShortBreak, 2));
+        let (rt, _) = seq.advance(&s);
+        assert_eq!((rt, seq.work_round_number), (RoundType::Work, 3));
+        assert_eq!(seq.session_work_count, 3);
+    }
+
+    #[test]
+    fn retreat_across_long_break() {
+        let s = settings(1500, 300, 900);
+        let mut seq = SequenceState::new(2);
+        seq.advance(&s); // ShortBreak
+        seq.advance(&s); // Work 2
+        seq.advance(&s); // LongBreak
+        seq.advance(&s); // Work 1 (cycle 2)
+        assert!(seq.retreat());
+        assert_eq!((seq.current_round, seq.work_round_number), (RoundType::LongBreak, 2));
+        assert_eq!(seq.previous_round, Some(RoundType::Work));
+    }
+
+    #[test]
+    fn retreat_at_start_is_noop() {
+        let s = settings(1500, 300, 900);
+        let mut seq = SequenceState::new(4);
+        assert!(!seq.retreat());
+        assert_eq!((seq.current_round, seq.work_round_number), (RoundType::Work, 1));
+        seq.advance(&s);
+        seq.reset();
+        assert!(!seq.retreat(), "reset clears history");
     }
 }

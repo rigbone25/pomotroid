@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import {
     timerToggle,
-    timerRestartRound,
+    timerGoBack,
     timerSkip,
     getTimerState,
     onTimerTick,
@@ -131,7 +131,7 @@
       <div class="controls-wrapper">
         <!-- Back: restart current round -->
         <Tooltip text={m.tooltip_restart_round()}>
-          <button class="btn-side" onclick={timerRestartRound} aria-label="Restart round">
+          <button class="btn-side" onclick={timerGoBack} aria-label="Restart round">
             <svg width="18" height="18" viewBox="0 0 16 16">
               <polygon points="15,1 6,8 15,15" fill="currentColor" />
               <rect x="1" y="1" width="3" height="14" rx="1" fill="currentColor" />

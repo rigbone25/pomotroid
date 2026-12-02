@@ -47,6 +47,34 @@ pub fn timer_restart_round(timer: State<'_, TimerController>) {
     timer.restart_round();
 }
 
+/// Back button: restart the current round if it has progress; otherwise
+/// return to the previous round in the sequence.
+#[tauri::command]
+pub fn timer_go_back(
+    app: AppHandle,
+    timer: State<'_, TimerController>,
+    db: State<'_, DbState>,
+) {
+    if !timer.go_back() {
+        return;
+    }
+    let snap = timer.get_snapshot();
+    // Keep the break-time always-on-top behaviour consistent with the round
+    // we moved back into (mirrors the round-change logic in timer/mod.rs).
+    let loaded = db.lock().ok().and_then(|conn| settings::load(&conn).ok());
+    if let Some(s) = loaded {
+        if s.always_on_top {
+            if let Some(window) = app.get_webview_window("main") {
+                let is_break = snap.round_type != "work";
+                let _ = window.set_always_on_top(!(s.break_always_on_top && is_break));
+            }
+        }
+    }
+    if let Some(ws) = app.try_state::<Arc<WsState>>() {
+        websocket::broadcast_round_change(&ws, snap);
+    }
+}
+
 /// Return a full snapshot of the current timer state.
 /// Called once on frontend mount to hydrate stores.
 #[tauri::command]
